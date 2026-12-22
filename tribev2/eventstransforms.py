@@ -5,7 +5,6 @@
 # LICENSE file in the root directory of this source tree.
 
 import contextlib
-import copy
 import logging
 import os
 import typing as tp
@@ -183,10 +182,20 @@ class ExtractWordsFromAudio(EventsTransform):
                 )
                 transcript.to_csv(transcript_filename, sep="\t", index=False)
                 logger.info(f"Wrote transcript to {transcript_filename}")
-            transcripts[str(wav_filename)] = transcript
+            transcripts[wav_filename] = transcript
         all_transcripts = []
-        for audio_event in audio_events.itertuples():
-            transcript = copy.deepcopy(transcripts[audio_event.filepath])
+        for audio_event in audio_events.itertuples(index=False):
+            raw_transcript = transcripts[Path(audio_event.filepath)]
+            if len(raw_transcript) == 0:
+                continue
+            offset = getattr(audio_event, "offset", 0.0)
+            if pd.isna(offset):
+                offset = 0.0
+            duration = getattr(audio_event, "duration", None)
+            mask = raw_transcript["start"] >= offset
+            if duration is not None and not pd.isna(duration):
+                mask &= raw_transcript["start"] < offset + duration
+            transcript = raw_transcript.loc[mask].copy()
             if len(transcript) == 0:
                 continue
             for k, v in audio_event._asdict().items():
@@ -197,12 +206,13 @@ class ExtractWordsFromAudio(EventsTransform):
                     "start",
                     "duration",
                     "offset",
+                    "stop",
                 ):
                     continue
                 transcript.loc[:, k] = v
             transcript["type"] = "Word"
             transcript["language"] = self.language
-            transcript["start"] += audio_event.start + audio_event.offset
+            transcript["start"] += audio_event.start - offset
             all_transcripts.append(transcript)
 
         if all_transcripts:
